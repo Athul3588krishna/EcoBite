@@ -40,7 +40,7 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Registration handler (triggers Nodemailer OTP email)
+  // Registration handler (prints OTP in server terminal)
   const register = async (registrationData) => {
     try {
       const { data } = await api.post('/auth/register', registrationData);

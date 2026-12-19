@@ -1,6 +1,14 @@
-import { useState, useEffect } from 'react';
-import api from '../../services/api';
+import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { Shield, Users, Store, HeartHandshake, BadgeDollarSign, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
+import api from '../../services/api';
+import AlertBanner from '../../components/AlertBanner';
+
+const ROLE_BADGES = {
+  admin: 'badge-danger',
+  restaurant: 'badge-info',
+  customer: 'badge-success'
+};
 
 const AdminDashboard = () => {
   const [stats, setStats] = useState(null);
@@ -10,7 +18,7 @@ const AdminDashboard = () => {
   const [cleanupResult, setCleanupResult] = useState('');
   const [cleanupLoading, setCleanupLoading] = useState(false);
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
     try {
@@ -25,21 +33,21 @@ const AdminDashboard = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchDashboardData();
-  }, []);
+  }, [fetchDashboardData]);
 
   const handleCleanupExpired = async () => {
     if (!window.confirm('Scan database and delete all expired listings?')) return;
-    
+
     setCleanupLoading(true);
     setCleanupResult('');
     try {
       const { data } = await api.delete('/admin/listings/expired');
       setCleanupResult(`Success: Deleted ${data.deletedCount} expired food items.`);
-      fetchDashboardData(); // Refresh analytics
+      fetchDashboardData();
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Housekeeping failed');
     } finally {
@@ -47,10 +55,26 @@ const AdminDashboard = () => {
     }
   };
 
+  const statCards = stats
+    ? [
+        { label: 'Total Saved Sales', value: `$${Math.max(0, stats.totalSales || 0).toFixed(2)}`, bg: 'var(--color-primary-glow)', icon: <BadgeDollarSign className="text-emerald" size={22} /> },
+        { label: 'Meals Rescued', value: Math.max(0, stats.totalMealsSaved || 0), bg: 'rgba(99, 102, 241, 0.1)', icon: <HeartHandshake className="text-indigo" size={22} /> },
+        { label: 'Customers', value: Math.max(0, stats.totalCustomers || 0), bg: 'rgba(255, 255, 255, 0.05)', icon: <Users className="text-secondary" size={22} /> },
+        {
+          label: 'Verified Stores',
+          value: (
+            <>
+              {stats.verifiedRestaurants} <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({stats.pendingRestaurants} pending)</span>
+            </>
+          ),
+          bg: 'rgba(245, 158, 11, 0.1)',
+          icon: <Store className="text-amber" size={22} />
+        }
+      ]
+    : [];
+
   return (
     <div className="container animate-fade-in" style={{ paddingTop: '2.5rem', paddingBottom: '4rem' }}>
-      
-      {/* Header */}
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 style={{ fontSize: '2.2rem', marginBottom: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -59,85 +83,32 @@ const AdminDashboard = () => {
           <p className="text-secondary">Verify restaurants, monitor food posts, and track system metrics.</p>
         </div>
 
-        <button 
-          onClick={handleCleanupExpired}
-          className="btn btn-danger btn-sm"
-          disabled={cleanupLoading}
-          style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
-        >
+        <button onClick={handleCleanupExpired} className="btn btn-danger btn-sm" disabled={cleanupLoading}>
           <Trash2 size={14} /> {cleanupLoading ? 'Cleaning...' : 'Clear Expired Listings'}
         </button>
       </header>
 
-      {/* Housekeeping notifications */}
-      {cleanupResult && (
-        <div className="badge badge-success animate-fade-in" style={{ width: '100%', padding: '1rem', marginBottom: '1.5rem', textTransform: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>
-          <Sparkles size={16} /> {cleanupResult}
-        </div>
-      )}
-
-      {errorMsg && (
-        <div className="badge badge-danger" style={{ width: '100%', padding: '1rem', marginBottom: '2rem', display: 'block', textTransform: 'none', textAlign: 'center' }}>
-          {errorMsg}
-        </div>
-      )}
+      <AlertBanner message={cleanupResult} type="success" icon={<Sparkles size={16} />} />
+      <AlertBanner message={errorMsg} />
 
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>
-          Loading system database stats...
-        </div>
+        <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>Loading system database stats...</div>
       ) : (
         <>
-          {/* Analytics Stats Grid */}
-          {stats && (
+          {statCards.length > 0 && (
             <section className="analytics-grid">
-              
-              <div className="glass-panel analytics-widget">
-                <div className="analytics-widget-icon" style={{ background: 'var(--color-primary-glow)' }}>
-                  <BadgeDollarSign className="text-emerald" size={22} />
+              {statCards.map((card) => (
+                <div key={card.label} className="glass-panel analytics-widget">
+                  <div className="analytics-widget-icon" style={{ background: card.bg }}>{card.icon}</div>
+                  <div className="analytics-widget-content">
+                    <p className="analytics-widget-label">{card.label}</p>
+                    <h3 className="analytics-widget-value">{card.value}</h3>
+                  </div>
                 </div>
-                <div className="analytics-widget-content">
-                  <p className="analytics-widget-label">Total Saved Sales</p>
-                  <h3 className="analytics-widget-value">${Math.max(0, stats.totalSales || 0).toFixed(2)}</h3>
-                </div>
-              </div>
-
-              <div className="glass-panel analytics-widget">
-                <div className="analytics-widget-icon" style={{ background: 'rgba(99, 102, 241, 0.1)' }}>
-                  <HeartHandshake className="text-indigo" size={22} />
-                </div>
-                <div className="analytics-widget-content">
-                  <p className="analytics-widget-label">Meals Rescued</p>
-                  <h3 className="analytics-widget-value">{Math.max(0, stats.totalMealsSaved || 0)}</h3>
-                </div>
-              </div>
-
-              <div className="glass-panel analytics-widget">
-                <div className="analytics-widget-icon" style={{ background: 'rgba(255, 255, 255, 0.05)' }}>
-                  <Users className="text-secondary" size={22} />
-                </div>
-                <div className="analytics-widget-content">
-                  <p className="analytics-widget-label">Customers</p>
-                  <h3 className="analytics-widget-value">{Math.max(0, stats.totalCustomers || 0)}</h3>
-                </div>
-              </div>
-
-              <div className="glass-panel analytics-widget">
-                <div className="analytics-widget-icon" style={{ background: 'rgba(245, 158, 11, 0.1)' }}>
-                  <Store className="text-amber" size={22} />
-                </div>
-                <div className="analytics-widget-content">
-                  <p className="analytics-widget-label">Verified Stores</p>
-                  <h3 className="analytics-widget-value">
-                    {stats.verifiedRestaurants} <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({stats.pendingRestaurants} pending)</span>
-                  </h3>
-                </div>
-              </div>
-
+              ))}
             </section>
           )}
 
-          {/* Pending Verifications Alert */}
           {stats && stats.pendingRestaurants > 0 && (
             <div className="glass-panel" style={{ padding: '1.25rem 1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid rgba(245, 158, 11, 0.3)', background: 'rgba(245, 158, 11, 0.02)', marginBottom: '3rem', flexWrap: 'wrap', gap: '1rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -147,13 +118,10 @@ const AdminDashboard = () => {
                   <p className="text-secondary" style={{ fontSize: '0.85rem' }}>There are {stats.pendingRestaurants} store profile audits awaiting admin validation.</p>
                 </div>
               </div>
-              <a href="/admin/verifications" className="btn btn-indigo btn-sm" style={{ textDecoration: 'none' }}>
-                Verify Profiles
-              </a>
+              <Link to="/admin/verifications" className="btn btn-indigo btn-sm">Verify Profiles</Link>
             </div>
           )}
 
-          {/* User Account Registry */}
           <div>
             <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>User Registry</h2>
             <div className="table-container">
@@ -175,7 +143,7 @@ const AdminDashboard = () => {
                       <td>{u.email}</td>
                       <td>{u.phoneNumber || 'N/A'}</td>
                       <td>
-                        <span className={`badge ${u.role === 'admin' ? 'badge-danger' : u.role === 'restaurant' ? 'badge-info' : 'badge-success'}`} style={{ fontSize: '0.65rem' }}>
+                        <span className={`badge ${ROLE_BADGES[u.role] || 'badge-success'}`} style={{ fontSize: '0.65rem' }}>
                           {u.role}
                         </span>
                       </td>
@@ -189,16 +157,8 @@ const AdminDashboard = () => {
       )}
 
       <style>{`
-        @media (max-width: 900px) {
-          .analytics-grid {
-            grid-template-columns: 1fr 1fr !important;
-          }
-        }
-        @media (max-width: 480px) {
-          .analytics-grid {
-            grid-template-columns: 1fr !important;
-          }
-        }
+        @media (max-width: 900px) { .analytics-grid { grid-template-columns: 1fr 1fr !important; } }
+        @media (max-width: 480px) { .analytics-grid { grid-template-columns: 1fr !important; } }
       `}</style>
     </div>
   );

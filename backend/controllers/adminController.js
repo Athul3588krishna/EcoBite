@@ -25,8 +25,8 @@ const verifyRestaurant = async (req, res) => {
     return res.status(400).json({ message: 'Invalid restaurant profile ID' });
   }
 
-  const { action } = req.body; // 'approve' or 'reject'
-  if (!action || !['approve', 'reject'].includes(action)) {
+  const { action } = req.body;
+  if (!['approve', 'reject'].includes(action)) {
     return res.status(400).json({ message: 'Invalid action. Action must be approve or reject.' });
   }
 
@@ -39,15 +39,12 @@ const verifyRestaurant = async (req, res) => {
     if (action === 'approve') {
       profile.isVerified = true;
       await profile.save();
-      res.json({ message: 'Restaurant profile approved successfully', profile });
-    } else if (action === 'reject') {
-      // If rejected, we can delete the profile and the user account, or just keep it unverified.
-      // Let's delete the restaurant profile and remove the user to keep database clean.
-      const userId = profile.user;
-      await RestaurantProfile.findByIdAndDelete(req.params.id);
-      await User.findByIdAndDelete(userId);
-      res.json({ message: 'Restaurant profile rejected and account removed' });
+      return res.json({ message: 'Restaurant profile approved successfully', profile });
     }
+
+    await RestaurantProfile.findByIdAndDelete(req.params.id);
+    await User.findByIdAndDelete(profile.user);
+    res.json({ message: 'Restaurant profile rejected and account removed' });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -86,7 +83,7 @@ const removeExpiredListings = async (req, res) => {
   try {
     const result = await FoodItem.deleteMany({ expiryDate: { $lt: new Date() } });
     res.json({
-      message: `Cleaned up expired listings successfully.`,
+      message: 'Cleaned up expired listings successfully.',
       deletedCount: result.deletedCount
     });
   } catch (error) {
@@ -99,26 +96,31 @@ const removeExpiredListings = async (req, res) => {
 // @access  Private (Admin only)
 const getDashboardAnalytics = async (req, res) => {
   try {
-    const totalCustomers = await User.countDocuments({ role: 'customer' });
-    const totalRestaurants = await User.countDocuments({ role: 'restaurant' });
-    const verifiedRestaurants = await RestaurantProfile.countDocuments({ isVerified: true });
-    const pendingRestaurants = await RestaurantProfile.countDocuments({ isVerified: false });
+    const [
+      totalCustomers,
+      totalRestaurants,
+      verifiedRestaurants,
+      pendingRestaurants,
+      totalListings,
+      activeListings,
+      orders
+    ] = await Promise.all([
+      User.countDocuments({ role: 'customer' }),
+      User.countDocuments({ role: 'restaurant' }),
+      RestaurantProfile.countDocuments({ isVerified: true }),
+      RestaurantProfile.countDocuments({ isVerified: false }),
+      FoodItem.countDocuments({}),
+      FoodItem.countDocuments({ expiryDate: { $gt: new Date() }, quantity: { $gt: 0 }, status: 'available' }),
+      Order.find({})
+    ]);
 
-    const totalListings = await FoodItem.countDocuments({});
-    const activeListings = await FoodItem.countDocuments({
-      expiryDate: { $gt: new Date() },
-      quantity: { $gt: 0 },
-      status: 'available'
-    });
-
-    const orders = await Order.find({});
     let totalSales = 0;
     let totalMealsSaved = 0;
     let totalCollectedOrders = 0;
     let totalActiveReservations = 0;
     let totalCancelledOrders = 0;
 
-    orders.forEach((o) => {
+    for (const o of orders) {
       if (o.status === 'collected') {
         totalSales += o.totalPrice;
         totalMealsSaved += o.quantity;
@@ -128,7 +130,7 @@ const getDashboardAnalytics = async (req, res) => {
       } else if (o.status === 'cancelled') {
         totalCancelledOrders += 1;
       }
-    });
+    }
 
     res.json({
       totalCustomers,

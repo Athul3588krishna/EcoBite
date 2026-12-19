@@ -1,109 +1,66 @@
 import { useState, useEffect } from 'react';
-import api from '../../services/api';
-import { useAuth } from '../../context/AuthContext';
 import { Store, MapPin, UtensilsCrossed, FileText, User, Phone, CheckCircle, Image } from 'lucide-react';
+import api, { SERVER_URL } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { isValidPhone } from '../../utils/validators';
+import AlertBanner from '../../components/AlertBanner';
+import IconField from '../../components/IconField';
 
 const RestaurantProfileSetup = () => {
   const { user, updateProfile } = useAuth();
-
-  // User fields
   const [name, setName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
-
-  // Restaurant fields
   const [restaurantName, setRestaurantName] = useState('');
   const [address, setAddress] = useState('');
   const [cuisineType, setCuisineType] = useState('');
   const [description, setDescription] = useState('');
   const [imagePath, setImagePath] = useState('');
-  
-  // Image Upload state
   const [imageFile, setImageFile] = useState(null);
-
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
   useEffect(() => {
-    if (user) {
-      setName(user.name || '');
-      setPhoneNumber(user.phoneNumber || '');
-      
-      if (user.restaurantProfile) {
-        setRestaurantName(user.restaurantProfile.restaurantName || '');
-        setAddress(user.restaurantProfile.address || '');
-        setCuisineType(user.restaurantProfile.cuisineType || '');
-        setDescription(user.restaurantProfile.description || '');
-        setImagePath(user.restaurantProfile.imagePath || '');
-      }
+    if (!user) return;
+    setName(user.name || '');
+    setPhoneNumber(user.phoneNumber || '');
+    if (user.restaurantProfile) {
+      setRestaurantName(user.restaurantProfile.restaurantName || '');
+      setAddress(user.restaurantProfile.address || '');
+      setCuisineType(user.restaurantProfile.cuisineType || '');
+      setDescription(user.restaurantProfile.description || '');
+      setImagePath(user.restaurantProfile.imagePath || '');
     }
   }, [user]);
-
-  const handleFileChange = (e) => {
-    setImageFile(e.target.files[0]);
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
 
-    const trimmedName = name.trim();
-    const trimmedPhone = phoneNumber.trim();
-    const trimmedRName = restaurantName.trim();
-    const trimmedAddr = address.trim();
-    const trimmedCuisine = cuisineType.trim();
-
-    if (!trimmedName || trimmedName.length < 2) {
-      setErrorMsg('Please enter a valid contact name (at least 2 characters)');
-      return;
-    }
-
-    if (!trimmedPhone || !isValidPhone(trimmedPhone)) {
-      setErrorMsg('Please enter a valid phone number with at least 10 digits');
-      return;
-    }
-
-    if (!trimmedRName || trimmedRName.length < 2) {
-      setErrorMsg('Please enter a valid restaurant brand name (at least 2 characters)');
-      return;
-    }
-
-    if (!trimmedAddr || trimmedAddr.length < 5) {
-      setErrorMsg('Please enter a valid store street address (at least 5 characters)');
-      return;
-    }
-
-    if (!trimmedCuisine || trimmedCuisine.length < 2) {
-      setErrorMsg('Please enter a cuisine category (at least 2 characters)');
-      return;
-    }
+    if (name.trim().length < 2) return setErrorMsg('Please enter a valid contact name (at least 2 characters)');
+    if (!isValidPhone(phoneNumber.trim())) return setErrorMsg('Please enter a valid phone number with at least 10 digits');
+    if (restaurantName.trim().length < 2) return setErrorMsg('Please enter a valid restaurant brand name (at least 2 characters)');
+    if (address.trim().length < 5) return setErrorMsg('Please enter a valid store street address (at least 5 characters)');
+    if (cuisineType.trim().length < 2) return setErrorMsg('Please enter a cuisine category (at least 2 characters)');
 
     setLoading(true);
-
     const formData = new FormData();
-    formData.append('name', trimmedName);
-    formData.append('phoneNumber', trimmedPhone);
-    formData.append('restaurantName', trimmedRName);
-    formData.append('address', trimmedAddr);
-    formData.append('cuisineType', trimmedCuisine);
+    formData.append('name', name.trim());
+    formData.append('phoneNumber', phoneNumber.trim());
+    formData.append('restaurantName', restaurantName.trim());
+    formData.append('address', address.trim());
+    formData.append('cuisineType', cuisineType.trim());
     formData.append('description', description.trim());
-    
-    if (imageFile) {
-      formData.append('image', imageFile);
-    }
+    if (imageFile) formData.append('image', imageFile);
 
     try {
       const { data } = await api.put('/auth/profile', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
-
-      // Update local storage and context
       updateProfile(data);
-
       setSuccessMsg('Business profile settings saved successfully!');
-      setImageFile(null); // Clear selected file state
+      setImageFile(null);
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Failed to save business settings');
     } finally {
@@ -119,156 +76,46 @@ const RestaurantProfileSetup = () => {
       </header>
 
       <div className="glass-panel" style={{ padding: '2rem' }}>
-        {errorMsg && (
-          <div className="badge badge-danger" style={{ width: '100%', padding: '0.75rem', marginBottom: '1.5rem', textTransform: 'none', display: 'block', textAlign: 'center' }}>
-            {errorMsg}
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="badge badge-success" style={{ width: '100%', padding: '0.75rem', marginBottom: '1.5rem', textTransform: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>
-            <CheckCircle size={16} /> {successMsg}
-          </div>
-        )}
+        <AlertBanner message={errorMsg} />
+        <AlertBanner message={successMsg} type="success" icon={<CheckCircle size={16} />} />
 
         <form onSubmit={handleSubmit}>
-          
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }} className="profile-grid">
-            
-            {/* Left Side: Owner details & Logo */}
             <div>
               <h3 style={{ fontSize: '1.15rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.5rem' }} className="text-emerald">Owner Account</h3>
-              
-              <div className="form-group">
-                <label className="form-label">Contact Name</label>
-                <div style={{ position: 'relative' }}>
-                  <User size={16} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                  <input 
-                    type="text" 
-                    required 
-                    className="form-control" 
-                    style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </div>
-              </div>
+              <IconField label="Contact Name" icon={User} type="text" required value={name} onChange={(e) => setName(e.target.value)} />
+              <IconField label="Contact Phone" icon={Phone} type="tel" required value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} />
 
-              <div className="form-group">
-                <label className="form-label">Contact Phone</label>
-                <div style={{ position: 'relative' }}>
-                  <Phone size={16} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                  <input 
-                    type="tel" 
-                    required 
-                    className="form-control" 
-                    style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    value={phoneNumber}
-                    onChange={(e) => setPhoneNumber(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {/* Logo preview */}
               <div style={{ marginTop: '1.5rem', textAlign: 'center' }}>
                 <label className="form-label" style={{ textAlign: 'left', display: 'block' }}>Store Profile Banner</label>
                 {imagePath ? (
-                  <img 
-                    src={`http://localhost:5000${imagePath}`} 
-                    alt="Store Logo" 
+                  <img
+                    src={`${SERVER_URL}${imagePath}`}
+                    alt="Store Logo"
                     style={{ width: '100%', height: '150px', objectFit: 'cover', borderRadius: 'var(--border-radius-sm)', border: '1px solid var(--glass-border)', marginBottom: '1rem' }}
                   />
                 ) : (
-                  <div className="card-img-placeholder" style={{ height: '150px', margin: '0 auto 1rem auto' }}>
-                    <Store size={36} />
-                  </div>
+                  <div className="card-img-placeholder" style={{ height: '150px', marginBottom: '1rem' }}><Store size={36} /></div>
                 )}
-                
+
                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: 'rgba(255,255,255,0.03)', border: '1px dashed var(--glass-border)', padding: '0.6rem', borderRadius: 'var(--border-radius-sm)', cursor: 'pointer', fontSize: '0.8rem' }}>
                   <Image size={14} className="text-emerald" />
                   <span>{imageFile ? imageFile.name : 'Change Profile Photo'}</span>
-                  <input 
-                    type="file" 
-                    accept="image/*"
-                    style={{ display: 'none' }}
-                    onChange={handleFileChange}
-                  />
+                  <input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => setImageFile(e.target.files[0])} />
                 </label>
               </div>
             </div>
 
-            {/* Right Side: Restaurant Store details */}
             <div style={{ borderLeft: '1px solid var(--glass-border)', paddingLeft: '2rem' }} className="biz-details-pane">
               <h3 style={{ fontSize: '1.15rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.5rem' }} className="text-emerald">Store Information</h3>
-
-              <div className="form-group">
-                <label className="form-label">Restaurant / Brand Name</label>
-                <div style={{ position: 'relative' }}>
-                  <Store size={16} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                  <input 
-                    type="text" 
-                    required 
-                    className="form-control" 
-                    style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    value={restaurantName}
-                    onChange={(e) => setRestaurantName(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Store Street Address</label>
-                <div style={{ position: 'relative' }}>
-                  <MapPin size={16} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                  <input 
-                    type="text" 
-                    required 
-                    className="form-control" 
-                    style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Cuisine Category</label>
-                <div style={{ position: 'relative' }}>
-                  <UtensilsCrossed size={16} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                  <input 
-                    type="text" 
-                    required 
-                    className="form-control" 
-                    style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    value={cuisineType}
-                    onChange={(e) => setCuisineType(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Description / Bio</label>
-                <div style={{ position: 'relative' }}>
-                  <FileText size={16} style={{ position: 'absolute', left: '1rem', top: '12px', color: 'var(--text-muted)' }} />
-                  <textarea 
-                    className="form-control" 
-                    rows="4"
-                    style={{ paddingLeft: '2.5rem', width: '100%', fontFamily: 'var(--font-body)', resize: 'none' }}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                  />
-                </div>
-              </div>
+              <IconField label="Restaurant / Brand Name" icon={Store} type="text" required value={restaurantName} onChange={(e) => setRestaurantName(e.target.value)} />
+              <IconField label="Store Street Address" icon={MapPin} type="text" required value={address} onChange={(e) => setAddress(e.target.value)} />
+              <IconField label="Cuisine Category" icon={UtensilsCrossed} type="text" required value={cuisineType} onChange={(e) => setCuisineType(e.target.value)} />
+              <IconField label="Description / Bio" icon={FileText} as="textarea" textareaTop rows="4" value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
-
           </div>
 
-          <button 
-            type="submit" 
-            className="btn btn-primary btn-block" 
-            style={{ marginTop: '2.5rem' }}
-            disabled={loading}
-          >
+          <button type="submit" className="btn btn-primary btn-block" style={{ marginTop: '2.5rem' }} disabled={loading}>
             {loading ? 'Saving settings...' : 'Save Settings'}
           </button>
         </form>
@@ -276,9 +123,7 @@ const RestaurantProfileSetup = () => {
 
       <style>{`
         @media (max-width: 768px) {
-          .profile-grid {
-            grid-template-columns: 1fr !important;
-          }
+          .profile-grid { grid-template-columns: 1fr !important; }
           .biz-details-pane {
             border-left: none !important;
             padding-left: 0 !important;

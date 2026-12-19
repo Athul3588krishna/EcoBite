@@ -14,7 +14,6 @@ export const generateReceiptPDF = async (order, customerName = 'EcoBite Customer
   });
 
   // Color Definitions
-  const colorPrimary = '#10b981'; // Emerald
   const colorTextDark = '#1f2937'; // Slate 800
   const colorTextMuted = '#6b7280'; // Gray 500
 

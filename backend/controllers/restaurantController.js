@@ -1,115 +1,120 @@
 const RestaurantProfile = require('../models/RestaurantProfile');
 const FoodItem = require('../models/FoodItem');
 const Order = require('../models/Order');
-const { 
-  isValidObjectId, 
-  isValidTime, 
-  isValidPositiveNumber, 
-  isValidPositiveInteger, 
-  isValidOtp 
+const {
+  isValidObjectId,
+  isValidTime,
+  isValidPositiveNumber,
+  isValidPositiveInteger,
+  isValidOtp
 } = require('../utils/validation');
 
-// Helper to get restaurant profile of logged-in user
-const getProfileOfUser = async (userId) => {
-  return await RestaurantProfile.findOne({ user: userId });
+// Shared helpers
+const getProfileOfUser = (userId) => RestaurantProfile.findOne({ user: userId });
+
+const calculateExpiryDate = (pickupEndTime) => {
+  const [hours, minutes] = pickupEndTime.split(':');
+  const expiryDate = new Date();
+  expiryDate.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
+  if (expiryDate < new Date()) {
+    expiryDate.setDate(expiryDate.getDate() + 1);
+  }
+  return expiryDate;
+};
+
+const parseAllergens = (allergens) => {
+  if (!allergens) return [];
+  if (Array.isArray(allergens)) return allergens;
+  if (typeof allergens !== 'string') return [];
+
+  try {
+    const parsed = JSON.parse(allergens);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return allergens.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+};
+
+const validateFoodFields = (body, { isUpdate = false } = {}) => {
+  const { name, originalPrice, discountedPrice, quantity, pickupStartTime, pickupEndTime, status, dietaryType, estimatedValue } = body;
+
+  if ((!isUpdate || name !== undefined) && (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100)) {
+    return 'Food item title is required (between 2 and 100 characters)';
+  }
+  if ((!isUpdate || originalPrice !== undefined) && (!originalPrice || !isValidPositiveNumber(originalPrice, 0.01))) {
+    return 'Original price must be a valid positive number greater than 0';
+  }
+  if ((!isUpdate || discountedPrice !== undefined) && (discountedPrice === undefined || discountedPrice === null || !isValidPositiveNumber(discountedPrice, 0))) {
+    return 'Discounted price must be a valid non-negative number';
+  }
+  if (!isUpdate && Number(discountedPrice) > Number(originalPrice)) {
+    return 'Discounted price cannot be higher than original price';
+  }
+  if ((!isUpdate || quantity !== undefined) && (!isValidPositiveInteger(quantity, isUpdate ? 0 : 1))) {
+    return isUpdate ? 'Quantity must be a non-negative integer' : 'Quantity must be a positive integer (at least 1)';
+  }
+  if ((!isUpdate || pickupStartTime !== undefined) && (!pickupStartTime || !isValidTime(pickupStartTime))) {
+    return 'Valid pickup start time (HH:mm) is required';
+  }
+  if ((!isUpdate || pickupEndTime !== undefined) && (!pickupEndTime || !isValidTime(pickupEndTime))) {
+    return 'Valid pickup end time (HH:mm) is required';
+  }
+  if (dietaryType !== undefined && !['veg', 'non-veg', 'vegan'].includes(dietaryType)) {
+    return 'Dietary type must be veg, non-veg, or vegan';
+  }
+  if (isUpdate && status !== undefined && !['available', 'sold-out'].includes(status)) {
+    return 'Status must be available or sold-out';
+  }
+  if (estimatedValue && !isValidPositiveNumber(estimatedValue, 0.01)) {
+    return 'Estimated value must be a valid positive number';
+  }
+
+  return null;
 };
 
 // @desc    Add a new surplus food item listing
 // @route   POST /api/restaurant/listings
 // @access  Private (Restaurant only)
 const addFoodItem = async (req, res) => {
-  let { name, description, originalPrice, discountedPrice, quantity, pickupStartTime, pickupEndTime, dietaryType, allergens, isSurpriseBag, estimatedValue } = req.body;
-
-  name = name?.trim();
-  description = description?.trim();
-
-  // Validate fields
-  if (!name || name.length < 2 || name.length > 100) {
-    return res.status(400).json({ message: 'Food item title is required (between 2 and 100 characters)' });
+  const validationError = validateFoodFields(req.body);
+  if (validationError) {
+    return res.status(400).json({ message: validationError });
   }
 
-  if (!originalPrice || !isValidPositiveNumber(originalPrice, 0.01)) {
-    return res.status(400).json({ message: 'Original price must be a valid positive number greater than 0' });
-  }
-
-  if (discountedPrice === undefined || discountedPrice === null || !isValidPositiveNumber(discountedPrice, 0)) {
-    return res.status(400).json({ message: 'Discounted price must be a valid non-negative number' });
-  }
-
-  if (Number(discountedPrice) > Number(originalPrice)) {
-    return res.status(400).json({ message: 'Discounted price cannot be higher than original price' });
-  }
-
-  if (!quantity || !isValidPositiveInteger(quantity, 1)) {
-    return res.status(400).json({ message: 'Quantity must be a positive integer (at least 1)' });
-  }
-
-  if (!pickupStartTime || !isValidTime(pickupStartTime)) {
-    return res.status(400).json({ message: 'Valid pickup start time (HH:mm) is required' });
-  }
-
-  if (!pickupEndTime || !isValidTime(pickupEndTime)) {
-    return res.status(400).json({ message: 'Valid pickup end time (HH:mm) is required' });
-  }
-
-  if (dietaryType && !['veg', 'non-veg', 'vegan'].includes(dietaryType)) {
-    return res.status(400).json({ message: 'Dietary type must be veg, non-veg, or vegan' });
-  }
-
-  if (estimatedValue && !isValidPositiveNumber(estimatedValue, 0.01)) {
-    return res.status(400).json({ message: 'Estimated value must be a valid positive number' });
-  }
+  const {
+    name,
+    description,
+    originalPrice,
+    discountedPrice,
+    quantity,
+    pickupStartTime,
+    pickupEndTime,
+    dietaryType,
+    allergens,
+    isSurpriseBag,
+    estimatedValue
+  } = req.body;
 
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
-
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
     if (!profile.isVerified) {
       return res.status(403).json({ message: 'Your restaurant profile is pending admin verification. You cannot create listings yet.' });
     }
 
-    // Calculate expiry date automatically based on pickupEndTime
-    const [hours, minutes] = pickupEndTime.split(':');
-    let expiryDate = new Date();
-    expiryDate.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
-    // If the expiry hour is in the past for today, set it for tomorrow
-    if (expiryDate < new Date()) {
-      expiryDate.setDate(expiryDate.getDate() + 1);
-    }
-
-    let imagePath = '';
-    if (req.file) {
-      imagePath = `/uploads/${req.file.filename}`;
-    }
-
-    let parsedAllergens = [];
-    if (allergens) {
-      if (Array.isArray(allergens)) {
-        parsedAllergens = allergens;
-      } else if (typeof allergens === 'string') {
-        try {
-          parsedAllergens = JSON.parse(allergens);
-        } catch (e) {
-          parsedAllergens = allergens.split(',').map(s => s.trim()).filter(Boolean);
-        }
-      }
-    }
-
     const foodItem = await FoodItem.create({
       restaurant: profile._id,
-      name,
-      description,
+      name: name.trim(),
+      description: description?.trim() || '',
       originalPrice: Number(originalPrice),
       discountedPrice: Number(discountedPrice),
       quantity: Number(quantity),
       pickupStartTime,
       pickupEndTime,
-      imagePath,
-      expiryDate,
+      imagePath: req.file ? `/uploads/${req.file.filename}` : '',
+      expiryDate: calculateExpiryDate(pickupEndTime),
       dietaryType: dietaryType || 'veg',
-      allergens: parsedAllergens,
+      allergens: parseAllergens(allergens),
       isSurpriseBag: isSurpriseBag === true || isSurpriseBag === 'true',
       estimatedValue: estimatedValue ? Number(estimatedValue) : Number(originalPrice),
       status: Number(quantity) > 0 ? 'available' : 'sold-out'
@@ -127,9 +132,7 @@ const addFoodItem = async (req, res) => {
 const getRestaurantFoodItems = async (req, res) => {
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
     const items = await FoodItem.find({ restaurant: profile._id }).sort({ createdAt: -1 });
     res.json(items);
@@ -146,118 +149,51 @@ const updateFoodItem = async (req, res) => {
     return res.status(400).json({ message: 'Invalid food listing ID' });
   }
 
+  const validationError = validateFoodFields(req.body, { isUpdate: true });
+  if (validationError) {
+    return res.status(400).json({ message: validationError });
+  }
+
   const { name, description, originalPrice, discountedPrice, quantity, pickupStartTime, pickupEndTime, status, dietaryType, allergens, isSurpriseBag, estimatedValue } = req.body;
-
-  if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100)) {
-    return res.status(400).json({ message: 'Food item title must be between 2 and 100 characters' });
-  }
-
-  if (originalPrice !== undefined && !isValidPositiveNumber(originalPrice, 0.01)) {
-    return res.status(400).json({ message: 'Original price must be greater than 0' });
-  }
-
-  if (discountedPrice !== undefined && !isValidPositiveNumber(discountedPrice, 0)) {
-    return res.status(400).json({ message: 'Discounted price cannot be negative' });
-  }
-
-  if (quantity !== undefined && !isValidPositiveInteger(quantity, 0)) {
-    return res.status(400).json({ message: 'Quantity must be a non-negative integer' });
-  }
-
-  if (pickupStartTime !== undefined && !isValidTime(pickupStartTime)) {
-    return res.status(400).json({ message: 'Valid pickup start time (HH:mm) is required' });
-  }
-
-  if (pickupEndTime !== undefined && !isValidTime(pickupEndTime)) {
-    return res.status(400).json({ message: 'Valid pickup end time (HH:mm) is required' });
-  }
-
-  if (dietaryType !== undefined && !['veg', 'non-veg', 'vegan'].includes(dietaryType)) {
-    return res.status(400).json({ message: 'Dietary type must be veg, non-veg, or vegan' });
-  }
-
-  if (status !== undefined && !['available', 'sold-out'].includes(status)) {
-    return res.status(400).json({ message: 'Status must be available or sold-out' });
-  }
 
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
     const foodItem = await FoodItem.findById(req.params.id);
-    if (!foodItem) {
-      return res.status(404).json({ message: 'Food listing not found' });
-    }
-
-    // Verify ownership
+    if (!foodItem) return res.status(404).json({ message: 'Food listing not found' });
     if (foodItem.restaurant.toString() !== profile._id.toString()) {
       return res.status(401).json({ message: 'Not authorized to modify this listing' });
     }
 
     const finalOriginalPrice = originalPrice !== undefined ? Number(originalPrice) : foodItem.originalPrice;
     const finalDiscountedPrice = discountedPrice !== undefined ? Number(discountedPrice) : foodItem.discountedPrice;
-
     if (finalDiscountedPrice > finalOriginalPrice) {
       return res.status(400).json({ message: 'Discounted price cannot be higher than original price' });
     }
 
-    foodItem.name = name !== undefined ? name.trim() : foodItem.name;
-    foodItem.description = description !== undefined ? description.trim() : foodItem.description;
+    if (name !== undefined) foodItem.name = name.trim();
+    if (description !== undefined) foodItem.description = description.trim();
     foodItem.originalPrice = finalOriginalPrice;
     foodItem.discountedPrice = finalDiscountedPrice;
-    if (quantity !== undefined) {
-      foodItem.quantity = Math.max(0, Number(quantity));
-      if (foodItem.quantity === 0) {
-        foodItem.status = 'sold-out';
-      } else if (status === undefined && foodItem.status === 'sold-out' && foodItem.quantity > 0) {
-        foodItem.status = 'available';
-      }
+    if (quantity !== undefined) foodItem.quantity = Math.max(0, Number(quantity));
+    if (pickupStartTime) foodItem.pickupStartTime = pickupStartTime;
+    if (pickupEndTime) {
+      foodItem.pickupEndTime = pickupEndTime;
+      foodItem.expiryDate = calculateExpiryDate(pickupEndTime);
     }
-    foodItem.pickupStartTime = pickupStartTime || foodItem.pickupStartTime;
-    foodItem.pickupEndTime = pickupEndTime || foodItem.pickupEndTime;
-    if (dietaryType) {
-      foodItem.dietaryType = dietaryType;
-    }
-    if (allergens !== undefined) {
-      if (Array.isArray(allergens)) {
-        foodItem.allergens = allergens;
-      } else if (typeof allergens === 'string') {
-        try {
-          foodItem.allergens = JSON.parse(allergens);
-        } catch (e) {
-          foodItem.allergens = allergens.split(',').map(s => s.trim()).filter(Boolean);
-        }
-      }
-    }
-    if (isSurpriseBag !== undefined) {
-      foodItem.isSurpriseBag = isSurpriseBag === true || isSurpriseBag === 'true';
-    }
-    if (estimatedValue !== undefined) {
-      foodItem.estimatedValue = Number(estimatedValue);
-    }
-    
-    // Recalculate status based on quantity
+    if (dietaryType) foodItem.dietaryType = dietaryType;
+    if (allergens !== undefined) foodItem.allergens = parseAllergens(allergens);
+    if (isSurpriseBag !== undefined) foodItem.isSurpriseBag = isSurpriseBag === true || isSurpriseBag === 'true';
+    if (estimatedValue !== undefined) foodItem.estimatedValue = Number(estimatedValue);
+    if (req.file) foodItem.imagePath = `/uploads/${req.file.filename}`;
+
     if (foodItem.quantity <= 0) {
       foodItem.status = 'sold-out';
-    } else {
-      foodItem.status = status || foodItem.status || 'available';
-    }
-
-    // Recalculate expiry date if pickupEndTime changed
-    if (pickupEndTime) {
-      const [hours, minutes] = pickupEndTime.split(':');
-      let expiryDate = new Date();
-      expiryDate.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
-      if (expiryDate < new Date()) {
-        expiryDate.setDate(expiryDate.getDate() + 1);
-      }
-      foodItem.expiryDate = expiryDate;
-    }
-
-    if (req.file) {
-      foodItem.imagePath = `/uploads/${req.file.filename}`;
+    } else if (status) {
+      foodItem.status = status;
+    } else if (quantity !== undefined && foodItem.status === 'sold-out') {
+      foodItem.status = 'available';
     }
 
     const updatedItem = await foodItem.save();
@@ -277,21 +213,14 @@ const deleteFoodItem = async (req, res) => {
 
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
     const foodItem = await FoodItem.findById(req.params.id);
-    if (!foodItem) {
-      return res.status(404).json({ message: 'Food listing not found' });
-    }
-
-    // Verify ownership
+    if (!foodItem) return res.status(404).json({ message: 'Food listing not found' });
     if (foodItem.restaurant.toString() !== profile._id.toString()) {
       return res.status(401).json({ message: 'Not authorized to modify this listing' });
     }
 
-    // Delete listing
     await FoodItem.findByIdAndDelete(req.params.id);
     res.json({ message: 'Food item deleted successfully' });
   } catch (error) {
@@ -305,9 +234,7 @@ const deleteFoodItem = async (req, res) => {
 const getRestaurantReservations = async (req, res) => {
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
     const reservations = await Order.find({ restaurant: profile._id })
       .populate('customer', 'name email phoneNumber')
@@ -329,62 +256,38 @@ const updateReservationStatus = async (req, res) => {
   }
 
   const { status } = req.body;
-  if (!status || !['reserved', 'collected', 'cancelled'].includes(status)) {
+  if (!['reserved', 'collected', 'cancelled'].includes(status)) {
     return res.status(400).json({ message: 'Valid status (reserved, collected, cancelled) is required' });
   }
 
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
     const order = await Order.findById(req.params.id);
-    if (!order) {
-      return res.status(404).json({ message: 'Reservation not found' });
-    }
-
-    // Verify ownership
+    if (!order) return res.status(404).json({ message: 'Reservation not found' });
     if (order.restaurant.toString() !== profile._id.toString()) {
       return res.status(401).json({ message: 'Not authorized' });
     }
+    if (order.status === status) {
+      return res.status(400).json({ message: `Reservation is already in ${status} status` });
+    }
 
     const previousStatus = order.status;
-
-    if (previousStatus === status) {
-      return res.status(400).json({ message: `Reservation is already in ${status} status` });
+    if (status === 'cancelled' || (previousStatus === 'cancelled' && status === 'reserved')) {
+      const foodItem = await FoodItem.findById(order.foodItem);
+      if (foodItem) {
+        if (status === 'reserved' && foodItem.quantity < order.quantity) {
+          return res.status(400).json({ message: 'Not enough inventory to restore reservation' });
+        }
+        foodItem.quantity += status === 'cancelled' ? order.quantity : -order.quantity;
+        foodItem.status = foodItem.quantity > 0 ? 'available' : 'sold-out';
+        await foodItem.save();
+      }
     }
 
     order.status = status;
     const updatedOrder = await order.save();
-
-    // If reservation is cancelled, restore stock
-    if (status === 'cancelled' && previousStatus !== 'cancelled') {
-      const foodItem = await FoodItem.findById(order.foodItem);
-      if (foodItem) {
-        foodItem.quantity += order.quantity;
-        if (foodItem.quantity > 0) {
-          foodItem.status = 'available';
-        }
-        await foodItem.save();
-      }
-    }
-
-    // If reservation goes from cancelled back to reserved (unlikely but safe), decrease stock
-    if (previousStatus === 'cancelled' && status === 'reserved') {
-      const foodItem = await FoodItem.findById(order.foodItem);
-      if (foodItem) {
-        if (foodItem.quantity < order.quantity) {
-          return res.status(400).json({ message: 'Not enough inventory to restore reservation' });
-        }
-        foodItem.quantity -= order.quantity;
-        if (foodItem.quantity === 0) {
-          foodItem.status = 'sold-out';
-        }
-        await foodItem.save();
-      }
-    }
-
     res.json(updatedOrder);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -397,34 +300,30 @@ const updateReservationStatus = async (req, res) => {
 const getRestaurantAnalytics = async (req, res) => {
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
-    const orders = await Order.find({ restaurant: profile._id });
+    const [orders, listings] = await Promise.all([
+      Order.find({ restaurant: profile._id }),
+      FoodItem.find({ restaurant: profile._id })
+    ]);
 
-    // Calculate details
     let totalRevenue = 0;
     let mealsSaved = 0;
     let activeReservationsCount = 0;
 
-    orders.forEach((o) => {
+    for (const o of orders) {
       if (o.status === 'collected') {
         totalRevenue += o.totalPrice;
         mealsSaved += o.quantity;
       } else if (o.status === 'reserved') {
         activeReservationsCount += 1;
       }
-    });
+    }
 
-    // Calculate total available stock across current listings
-    const listings = await FoodItem.find({ restaurant: profile._id });
-    let totalStockAvailable = 0;
-    listings.forEach((item) => {
-      if (item.status === 'available' && item.quantity > 0) {
-        totalStockAvailable += item.quantity;
-      }
-    });
+    const totalStockAvailable = listings.reduce(
+      (sum, item) => (item.status === 'available' && item.quantity > 0 ? sum + item.quantity : sum),
+      0
+    );
 
     res.json({
       profileId: profile._id,
@@ -435,9 +334,9 @@ const getRestaurantAnalytics = async (req, res) => {
       ratingCount: profile.ratingCount,
       totalRevenue: Math.max(0, totalRevenue),
       mealsSaved: Math.max(0, mealsSaved),
-      activeReservationsCount: Math.max(0, activeReservationsCount),
+      activeReservationsCount,
       totalOrdersCount: orders.length,
-      totalStockAvailable: Math.max(0, totalStockAvailable)
+      totalStockAvailable
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -452,47 +351,54 @@ const verifyReservationToken = async (req, res) => {
     return res.status(400).json({ message: 'Invalid reservation ID' });
   }
 
-  const { token } = req.body;
-  const cleanToken = typeof token === 'string' ? token.trim() : String(token || '').trim();
-
-  if (!cleanToken || !isValidOtp(cleanToken)) {
+  const cleanToken = String(req.body.token || '').trim();
+  if (!isValidOtp(cleanToken)) {
     return res.status(400).json({ message: 'Please provide a valid 6-digit collection OTP code' });
   }
 
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
     const order = await Order.findById(req.params.id)
       .populate('customer', 'name email phoneNumber')
       .populate('foodItem', 'name originalPrice discountedPrice imagePath pickupStartTime pickupEndTime');
 
-    if (!order) {
-      return res.status(404).json({ message: 'Reservation not found' });
-    }
-
-    // Verify ownership
+    if (!order) return res.status(404).json({ message: 'Reservation not found' });
     if (order.restaurant.toString() !== profile._id.toString()) {
       return res.status(401).json({ message: 'Not authorized to manage this reservation' });
     }
-
     if (order.status !== 'reserved') {
       return res.status(400).json({ message: `Reservation is already in ${order.status} status` });
     }
-
-    // Verify token
     if (order.token !== cleanToken) {
       return res.status(400).json({ message: 'Invalid verification token. Please double-check the customer code.' });
     }
 
     order.status = 'collected';
     const updatedOrder = await order.save();
-
     res.json(updatedOrder);
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+const parseQrPayload = (qrData, orderId, token) => {
+  if (!qrData) return { orderId, token };
+  if (typeof qrData === 'object') {
+    return { orderId: qrData.orderId || orderId, token: qrData.token || token };
+  }
+
+  const raw = String(qrData).trim();
+  try {
+    const parsed = JSON.parse(raw);
+    return { orderId: parsed.orderId || orderId, token: parsed.token || token };
+  } catch {
+    if (raw.startsWith('ORDER:')) {
+      const [, parsedId, parsedToken] = raw.split(':');
+      return { orderId: parsedId || orderId, token: parsedToken || token };
+    }
+    return { orderId, token: raw };
   }
 };
 
@@ -501,81 +407,43 @@ const verifyReservationToken = async (req, res) => {
 // @access  Private (Restaurant only)
 const scanAndVerifyQRCode = async (req, res) => {
   const { qrData, orderId, token } = req.body;
-
   if (!qrData && !orderId && !token) {
     return res.status(400).json({ message: 'Please provide QR code payload, Order ID, or OTP token' });
   }
 
   try {
     const profile = await getProfileOfUser(req.user._id);
-    if (!profile) {
-      return res.status(404).json({ message: 'Restaurant profile not found' });
-    }
+    if (!profile) return res.status(404).json({ message: 'Restaurant profile not found' });
 
-    let parsedOrderId = orderId;
-    let parsedToken = token;
-
-    if (qrData) {
-      let data = qrData;
-      if (typeof qrData === 'string') {
-        try {
-          data = JSON.parse(qrData);
-        } catch (e) {
-          if (qrData.startsWith('ORDER:')) {
-            const parts = qrData.split(':');
-            parsedOrderId = parts[1];
-            parsedToken = parts[2];
-          } else {
-            parsedToken = qrData.trim();
-          }
-        }
-      }
-      if (data && typeof data === 'object') {
-        if (data.orderId) parsedOrderId = data.orderId;
-        if (data.token) parsedToken = data.token;
-      }
-    }
-
-    if (parsedOrderId && !isValidObjectId(parsedOrderId)) {
+    const parsed = parseQrPayload(qrData, orderId, token);
+    if (parsed.orderId && !isValidObjectId(parsed.orderId)) {
       return res.status(400).json({ message: 'Invalid Order ID format in QR payload' });
     }
 
-    let order = null;
-    if (parsedOrderId) {
-      order = await Order.findById(parsedOrderId)
-        .populate('customer', 'name email phoneNumber')
-        .populate('foodItem', 'name originalPrice discountedPrice imagePath pickupStartTime pickupEndTime');
-    } else if (parsedToken) {
-      order = await Order.findOne({ token: parsedToken, restaurant: profile._id, status: 'reserved' })
-        .populate('customer', 'name email phoneNumber')
-        .populate('foodItem', 'name originalPrice discountedPrice imagePath pickupStartTime pickupEndTime');
-    }
+    const query = parsed.orderId
+      ? Order.findById(parsed.orderId)
+      : Order.findOne({ token: parsed.token, restaurant: profile._id, status: 'reserved' });
+
+    const order = await query
+      .populate('customer', 'name email phoneNumber')
+      .populate('foodItem', 'name originalPrice discountedPrice imagePath pickupStartTime pickupEndTime');
 
     if (!order) {
       return res.status(404).json({ message: 'Reservation not found for scanned QR code or OTP token.' });
     }
-
-    // Verify ownership
     if (order.restaurant.toString() !== profile._id.toString()) {
       return res.status(401).json({ message: 'Not authorized: This reservation belongs to another restaurant.' });
     }
-
     if (order.status !== 'reserved') {
       return res.status(400).json({ message: `Reservation is already in ${order.status} status.` });
     }
-
-    // Verify token if parsedToken was provided
-    if (parsedToken && order.token !== parsedToken) {
+    if (parsed.token && order.token !== parsed.token) {
       return res.status(400).json({ message: 'Invalid verification token in QR code.' });
     }
 
     order.status = 'collected';
     const updatedOrder = await order.save();
-
-    res.json({
-      message: 'Order verified and collected successfully!',
-      order: updatedOrder
-    });
+    res.json({ message: 'Order verified and collected successfully!', order: updatedOrder });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

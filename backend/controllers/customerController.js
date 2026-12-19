@@ -152,16 +152,8 @@ const reserveFoodItem = async (req, res) => {
       }
     });
 
-    // Send collection token email asynchronously
-    sendCollectionToken(req.user.email, pickupToken, {
-      itemName: foodItem.name,
-      quantity: qtyToReserve,
-      totalPrice,
-      restaurantName: foodItem.restaurant.restaurantName,
-      pickupStartTime: foodItem.pickupStartTime,
-      pickupEndTime: foodItem.pickupEndTime,
-      address: foodItem.restaurant.address
-    }).catch(err => console.error('Failed to send collection email:', err));
+    // Print collection OTP directly in the terminal
+    sendCollectionToken(req.user.email, pickupToken);
 
     // Emit real-time Socket.io event to restaurant room
     const io = req.app.get('io');
